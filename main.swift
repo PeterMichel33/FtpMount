@@ -303,8 +303,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { return false }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // 再次双击 app 图标时直接打开设置面板，不依赖菜单栏图标
         debugLog("reopen triggered")
+        // 已挂载时再次点击图标（Dock / 访达 / 启动台）应打开挂载点，而不是弹设置窗口
+        if let c = cfg {
+            let mp = mountPoint(for: c)
+            if isMounted(mp) {
+                debugLog("reopen -> open mount point \(mp)")
+                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: mp)
+                return true
+            }
+            // 未挂载且开启了自动登录：直接挂载（成功后自动打开挂载点）
+            if c.autoLogin {
+                debugLog("reopen -> automount \(c.host):\(c.port)")
+                doMount(c)
+                return true
+            }
+        }
+        debugLog("reopen -> settings")
         showLogin(prefill: cfg)
         return true
     }
@@ -705,17 +720,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.accessoryView = accessory
         alert.window.level = .floating
 
-        // LSUIElement 应用默认无 Dock 图标、无前台权，窗口可能不上前；
-        // 显示期间临时切到 regular，关闭后切回 accessory。
-        NSApp.setActivationPolicy(.regular)
+        // 不再切换 activationPolicy：accessory → regular → accessory 会让系统菜单栏
+        // 反复重排（并临时插入 Dock 图标），表现为顶部图标"跳动"。
+        // 只激活应用并把窗口置顶，保持菜单栏布局稳定。
         NSApp.activate(ignoringOtherApps: true)
         alert.window.center()
         alert.window.orderFrontRegardless()
         alert.window.makeKey()
+        let probe = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+            self?.debugLog("loginWindow active=\(NSApp.isActive) key=\(alert.window.isKeyWindow) visible=\(alert.window.isVisible)")
+        }
+        RunLoop.main.add(probe, forMode: .common)
 
         let resp = alert.runModal()
         loginShowing = false
-        NSApp.setActivationPolicy(.accessory)
 
         if resp != .alertFirstButtonReturn { return }
 

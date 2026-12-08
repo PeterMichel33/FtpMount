@@ -5,8 +5,8 @@ set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="${1:-$ROOT}"
 APP="$BUILD_DIR/FTP挂载.app"
-VERSION="2.4.0"
-BUILD_NUM="240"
+VERSION="2.4.1"
+BUILD_NUM="241"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

@@ -170,6 +170,19 @@ chmod +x build.sh
 
 ---
 
+## 版本历史 / Changelog
+
+### v2.4.1
+- 修复：已挂载状态下点击程序图标（或从 Finder 重新打开）会错误弹出「修改挂载点」窗口，现在改为直接打开挂载点；未挂载时按「自动登录」设置决定是自动挂载还是打开设置窗。
+  Fixed: clicking the app icon while mounted no longer pops up the settings window — it opens the mount point in Finder instead.
+- 修复：设置窗口中点击「取消」后，菜单栏图标不再异常跳动。
+  Fixed: dismissing the settings window no longer causes the menu bar icon to jitter.
+
+### v2.4.0
+- 首个公开版本。First public release.
+
+---
+
 ## 说明
 
 - 本程序不联网上传任何数据，只在你填写的服务器与你本机之间建立挂载；
