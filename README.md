@@ -188,3 +188,15 @@ chmod +x build.sh
 - 本程序不联网上传任何数据，只在你填写的服务器与你本机之间建立挂载；
 - 配置文件与日志均在用户目录下，不含明文密码（密码经 `rclone obscure` 混淆，仍建议保护好 `~/.config/ftp_mount/config.json`）；
 - 分发给别人时，请勿附带自己的 `~/.config/ftp_mount/config.json`。
+
+---
+
+## Support / 支持作者
+
+This tool is free and open source, no ads, no tracking, no paid tier. If it saved you some time, a small tip (¥5 / ¥10, whatever you feel like) is more than welcome.
+
+本工具完全免费开源，没有广告、没有统计、没有付费档。如果它帮你省了点时间，欢迎小额赞赏（5 元 / 10 元随意）；不打赏也照样能用全部功能。
+
+<img src="docs/sponsor/wechat.png" alt="微信赞赏码 / WeChat" width="300">
+
+微信扫码赞赏 · Scan with WeChat
