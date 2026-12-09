@@ -82,9 +82,18 @@ func saveConfig(_ cfg: FTPConfig) {
 
 // MARK: - rclone 相关
 
+/// app 包内置的 rclone：FTP挂载.app/Contents/Resources/bin/rclone
+func bundledRclone() -> String? {
+    guard let res = Bundle.main.resourcePath else { return nil }
+    let p = res + "/bin/rclone"
+    return FileManager.default.isExecutableFile(atPath: p) ? p : nil
+}
+
 func rclonePath() -> String? {
     let fake = ProcessInfo.processInfo.environment["FTPMOUNT_DEPCHECK_FAKE"] ?? ""
     if fake.split(separator: ",").map(String.init).contains("rclone") { return nil }
+    // 整合包优先使用内置 rclone，用户无需自行安装
+    if let b = bundledRclone() { return b }
     for p in ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone",
               "/usr/bin/rclone", "/opt/local/bin/rclone"] {
         if FileManager.default.isExecutableFile(atPath: p) { return p }
@@ -256,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if args.contains("--check") {
             let m = missingDependencies()
             if m.isEmpty {
-                print("OK rclone=\(rclonePath() ?? "") macFUSE=ok")
+                print("OK rclone=\(rclonePath() ?? "") bundled=\(bundledRclone() != nil ? "yes" : "no") macFUSE=ok")
                 exit(0)
             } else {
                 print("MISSING \(m.joined(separator: ","))")
@@ -577,6 +586,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         try? FileManager.default.createDirectory(
             at: URL(fileURLWithPath: mp), withIntermediateDirectories: true)
+        // 新版 macOS 默认没有 ~/.cache，日志目录不存在会导致重定向失败、rclone 起不来
+        try? FileManager.default.createDirectory(
+            at: logFile().deletingLastPathComponent(), withIntermediateDirectories: true)
 
         let cmd = "nohup \(hq(bin)) mount :ftp: \(hq(mp))"
             + " --ftp-host \(hq(c.host))"

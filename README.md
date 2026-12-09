@@ -10,7 +10,11 @@ Powered by [rclone](https://rclone.org/) and [macFUSE](https://macfuse.github.io
 
 ## English Quick Start
 
-**Requirements:** macOS 13+, `rclone` (`brew install rclone`), `macFUSE` (`brew install --cask macfuse`; allow the system extension in System Settings and reboot).
+**Two packages:**
+- **Bundle** (`FTPMount-2.5.0-macos-arm64-bundle.zip`): `rclone` is bundled inside the app, so you don't need Homebrew or a separate rclone install. Only **macFUSE** is still required (bundled as a dmg in the zip).
+- **Lite** (`FTPMount-2.5.0-macos-arm64.zip`): smaller, requires `rclone` + `macFUSE`.
+
+**Requirements:** macOS 13+, `macFUSE` (`brew install --cask macfuse`; allow the system extension in System Settings and reboot). The bundle also ships `macFUSE-5.5.0.dmg`.
 
 **Install:** unzip the release, then double-click `安装.command` (install.command). It checks dependencies, removes the quarantine flag, installs the app to `/Applications`, and backs up any previous copy to the Trash.
 
@@ -28,14 +32,15 @@ If Gatekeeper blocks the app: right-click → **Open**, or run `xattr -dr com.ap
 
 ## 系统要求
 
-| 项目 | 要求 |
-| --- | --- |
-| macOS | 13.0 或更高 |
-| 芯片 | 与本安装包一致（arm64 或 x86_64） |
-| rclone | 必需，`brew install rclone` |
-| macFUSE | 必需，`brew install --cask macfuse` |
+| 项目 | 整合包（bundle） | 轻量包（lite） |
+| --- | --- | --- |
+| macOS | 13.0 或更高 | 13.0 或更高 |
+| 芯片 | 与本安装包一致（arm64 或 x86_64） | 与本安装包一致 |
+| rclone | **已内置，无需安装** | 必需，`brew install rclone` |
+| macFUSE | 必需（包内附带 `macFUSE-5.5.0.dmg`） | 必需，`brew install --cask macfuse` |
+| 包体积 | 约 100 MB | 约 1 MB |
 
-macFUSE 安装后，需要在「系统设置 > 隐私与安全性」中允许其系统扩展，然后**重启电脑**，挂载才能生效。
+macFUSE 安装后，需要在「系统设置 > 隐私与安全性」中允许其系统扩展，然后**重启电脑**，挂载才能生效。macFUSE 是内核级文件系统扩展，出于 macOS 安全限制，这一步无法由安装程序静默完成。
 
 ---
 
@@ -43,9 +48,12 @@ macFUSE 安装后，需要在「系统设置 > 隐私与安全性」中允许其
 
 ### 方式一：一键脚本（推荐）
 
-1. 解压发布包，得到 `FTP挂载.app`、`安装.command`、`README.md`；
-2. 双击 `安装.command`，按提示确认。脚本会检查 rclone / macFUSE、移除下载隔离属性、把 app 安装到「应用程序」，并把旧的同名版本移到废纸篓备份；
-3. 完成后 app 会自动打开，菜单栏出现 `FTP` 图标。
+1. 解压发布包，得到 `FTP挂载.app`、`install.command`、`README.md`（整合包还带 `macFUSE-5.5.0.dmg`）；
+2. 双击 `install.command`，按提示确认。脚本会检查依赖、移除下载隔离属性、把 app 安装到「应用程序」，并把旧的同名版本移到废纸篓备份；
+3. 整合包用户：脚本检测到没装 macFUSE 时，会直接打开随包的 dmg，装完授权系统扩展、**重启电脑**，再运行一次脚本即可；
+4. 完成后 app 会自动打开，菜单栏出现 `FTP` 图标。
+
+整合包与轻量包的区别只在于 rclone 是否内置：整合包的 rclone 位于 `FTP挂载.app/Contents/Resources/bin/rclone`，不会被安装到系统路径，也不影响你机器上已有的 rclone。
 
 若双击脚本提示无法打开，请右键点它选择「打开」。
 
@@ -128,13 +136,21 @@ curl -v "ftp://用户名:密码@10.0.0.10:21/"
 
 **提示未安装 rclone / macFUSE**
 
-按提示安装依赖：
+整合包内置 rclone，正常只会提示 macFUSE。轻量包需要两者：
 
 ```bash
 brew install rclone && brew install --cask macfuse
 ```
 
 macFUSE 装完要重启，且需在「系统设置 > 隐私与安全性」允许系统扩展。
+
+**如何确认内置 rclone 是否生效**
+
+```bash
+"/Applications/FTP挂载.app/Contents/MacOS/FTPMount" --check
+```
+
+输出形如 `OK rclone=.../Contents/Resources/bin/rclone bundled=yes macFUSE=ok` 即表示使用的是内置 rclone。
 
 **菜单栏看不到图标**
 
@@ -171,6 +187,14 @@ chmod +x build.sh
 ---
 
 ## 版本历史 / Changelog
+
+### v2.5.0
+- 新增整合安装包：`rclone` 直接内置在 app 内（`Contents/Resources/bin/rclone`，v1.76.0），使用者无需 Homebrew、无需单独安装 rclone；整合包同时附带 `macFUSE-5.5.0.dmg`。
+  New bundled package: rclone is shipped inside the app, no Homebrew or separate rclone install needed.
+- 依赖检测优先使用内置 rclone，未内置时自动回退到系统 rclone；`--check` 输出新增 `bundled=yes/no` 标记。
+- 修复：全新系统上 `~/.cache` 目录不存在时，挂载日志重定向失败会导致 rclone 无法启动、挂载无提示失败。现在启动前会自动创建日志目录。
+  Fixed: mounting failed silently on a fresh macOS account where `~/.cache` did not exist.
+- 安装脚本适配整合包：内置 rclone 时跳过 rclone 检查，缺 macFUSE 时优先打开随包 dmg 并给出授权/重启步骤。
 
 ### v2.4.1
 - 修复：已挂载状态下点击程序图标（或从 Finder 重新打开）会错误弹出「修改挂载点」窗口，现在改为直接打开挂载点；未挂载时按「自动登录」设置决定是自动挂载还是打开设置窗。

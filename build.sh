@@ -5,8 +5,11 @@ set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="${1:-$ROOT}"
 APP="$BUILD_DIR/FTP挂载.app"
-VERSION="2.4.1"
-BUILD_NUM="241"
+# 版本可用环境变量覆盖：FTPMOUNT_VERSION=2.5.0
+VERSION="${FTPMOUNT_VERSION:-2.5.0}"
+BUILD_NUM="${FTPMOUNT_BUILD:-$(printf '%s' "$VERSION" | tr -d '.')}"
+# BUNDLE_RCLONE=1 生成整合包（把 rclone 内置到 Resources/bin）
+BUNDLE_RCLONE="${BUNDLE_RCLONE:-0}"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -56,6 +59,24 @@ else
   echo "warn: 未找到 Resources/applet.icns，将使用系统默认图标"
 fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+if [[ "$BUNDLE_RCLONE" == "1" ]]; then
+  RC="${RCLONE_SRC:-}"
+  if [[ -z "$RC" ]]; then
+    for p in /opt/homebrew/bin/rclone /usr/local/bin/rclone /usr/bin/rclone /opt/local/bin/rclone; do
+      [[ -x "$p" ]] && RC="$p" && break
+    done
+  fi
+  if [[ -z "$RC" || ! -x "$RC" ]]; then
+    echo "error: 未找到可用的 rclone 源文件（可用 RCLONE_SRC 指定），无法生成整合包"
+    exit 1
+  fi
+  mkdir -p "$APP/Contents/Resources/bin"
+  /usr/bin/ditto "$RC" "$APP/Contents/Resources/bin/rclone"
+  /bin/chmod 755 "$APP/Contents/Resources/bin/rclone"
+  /usr/bin/xattr -cr "$APP/Contents/Resources/bin/rclone" 2>/dev/null || true
+  echo "bundled rclone: $RC ($(/usr/bin/du -h "$APP/Contents/Resources/bin/rclone" | /usr/bin/awk '{print $1}'))"
+fi
 
 /usr/bin/xattr -cr "$APP"
 /usr/bin/codesign --force --deep -s - "$APP"
