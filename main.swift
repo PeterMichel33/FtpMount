@@ -45,6 +45,8 @@ struct FTPConfig: Codable {
     var showTitle: Bool?
     // 菜单栏是否显示硬盘图标；缺省 true
     var showDiskIcon: Bool?
+    // Dock 是否常驻图标（运行时下方显示运行小圆点）；缺省 true
+    var showDockIcon: Bool?
 }
 
 // 通用默认值：不含任何私人连接信息，首次启动由用户自行填写
@@ -206,15 +208,15 @@ func rcloneMountPids(_ mp: String) -> [String] {
     return pids
 }
 
-// 卸载后清空日志：先等日志句柄释放，最多 3 秒
-func clearLog() {
+// 卸载后清空日志：先等日志句柄释放，默认最多 3 秒
+func clearLog(maxWait: Double = 3.0) {
     let log = logFile().path
-    var i = 0
-    while i < 6 {
+    var waited = 0.0
+    while waited < maxWait {
         let (code, out) = run("/usr/sbin/lsof", ["-t", log])
         if code != 0 || out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { break }
         Thread.sleep(forTimeInterval: 0.5)
-        i += 1
+        waited += 0.5
     }
     try? "".write(to: logFile(), atomically: false, encoding: .utf8)
 }
@@ -233,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var cfg: FTPConfig?
     var busy = false
     var loginShowing = false
+    var terminating = false
 
     // 菜单项
     var statusLabelItem: NSMenuItem!
@@ -242,8 +245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var settingsItem: NSMenuItem!
     var showTitleItem: NSMenuItem!
     var showDiskItem: NSMenuItem!
+    var dockItem: NSMenuItem!
+    var aboutItem: NSMenuItem!
     var titleFallback = true
     var diskFallback = true
+    var dockFallback = true
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if let bid = Bundle.main.bundleIdentifier {
@@ -258,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cfg = loadConfig()
         titleFallback = cfg?.showTitle ?? true
         diskFallback = cfg?.showDiskIcon ?? true
+        dockFallback = cfg?.showDockIcon ?? true
         setupStatusItem()
 
         let args = CommandLine.arguments
@@ -274,16 +281,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let missing = missingDependencies()
         let silentRun = args.contains("--auto") || args.contains("--mount-once")
-            || args.contains("--unmount-once")
+            || args.contains("--unmount-once") || args.contains("--quit-once")
         if !missing.isEmpty && !silentRun {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { showDependencyAlert(missing) }
         }
+        // Dock 图标：常驻后运行时下方即有系统小圆点；临时实例（--mount-once/--auto 等）不进 Dock
+        if !silentRun { applyDockPolicy() }
+        // 启动即收掉历史遗留的其它 ftp 挂载点，保证只剩当前配置的唯一挂载点
+        if let c = cfg { cleanupStrayMounts(keep: mountPoint(for: c)) }
+
         if args.contains("--mount-once") {
             if let c = cfg { doMount(c) } else { notify("没有已保存的配置") }
             return
         }
         if args.contains("--unmount-once") {
             if let c = cfg { doUnmount(c) } else { notify("没有已保存的配置") }
+            return
+        }
+        if args.contains("--quit-once") {
+            // 自检用：走真实“退出”链路（卸载成功后退出）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.actionQuit() }
             return
         }
         if args.contains("--auto") {
@@ -297,9 +314,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if c.autoLogin {
                 if !isMounted(mountPoint(for: c)) { doMount(c) }
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    self.showLogin(prefill: c)
-                }
+                // 未勾选“自动登录”：启动后静默驻留菜单栏，不挂载、不弹配置窗口。
+                // 需要挂载时由用户从菜单点“立即挂载”；改配置走菜单“修改设置…”。
+                debugLog("startup: autoLogin=false -> idle, no mount, no config window")
             }
         } else if missing.isEmpty {
             // 缺依赖时先让用户处理依赖，避免配置窗口与依赖提示叠加
@@ -310,6 +327,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { return false }
+
+    /// Cmd+Q / 注销等退出路径也先卸载，避免 App 消失但 rclone 仍在挂载（孤儿挂载）
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if terminating || busy { return .terminateNow }
+        guard let c = cfg else { return .terminateNow }
+        let mp = mountPoint(for: c)
+        if !isMounted(mp) && rcloneMountPids(mp).isEmpty { return .terminateNow }
+        debugLog("applicationShouldTerminate -> actionQuit")
+        terminating = true
+        actionQuit()
+        return .terminateCancel
+    }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         debugLog("reopen triggered")
@@ -322,11 +351,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return true
             }
             // 未挂载且开启了自动登录：直接挂载（成功后自动打开挂载点）
-            if c.autoLogin {
-                debugLog("reopen -> automount \(c.host):\(c.port)")
-                doMount(c)
+            // 未挂载：点击 Dock / 访达 / 启动台图标即自动挂载（不要求勾选自动登录）
+            if busy {
+                debugLog("reopen -> busy, ignored")
+                notify("正在处理中，请稍候")
                 return true
             }
+            debugLog("reopen -> automount \(c.host):\(c.port)")
+            doMount(c)
+            // 自动挂载失败时带出设置窗口，便于修正地址/账号/密码
+            DispatchQueue.main.asyncAfter(deadline: .now() + 17.0) { [weak self] in
+                guard let self = self else { return }
+                if let cur = self.cfg, !isMounted(mountPoint(for: cur)), !self.busy {
+                    debugLog("automount failed -> open settings")
+                    self.showLogin(prefill: self.cfg)
+                }
+            }
+            return true
         }
         debugLog("reopen -> settings")
         showLogin(prefill: cfg)
@@ -360,6 +401,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             btn.image = nil
             btn.imagePosition = .noImage
+        }
+    }
+
+    /// 唯一挂载点保证三：清理本应用命名空间下、非当前配置的遗留挂载点
+    func cleanupStrayMounts(keep: String) {
+        let prefix = "\(home())/mnt/ftp_"
+        let (_, out) = run("/sbin/mount", [])
+        for line in out.split(separator: "\n") {
+            guard let r = line.range(of: " on ") else { continue }
+            var path = String(line[r.upperBound...])
+            if let cut = path.range(of: " (") { path = String(path[..<cut.lowerBound]) }
+            guard path.hasPrefix(prefix), path != keep else { continue }
+            _ = run("/sbin/umount", [path])
+            let pids = rcloneMountPids(path)
+            if !pids.isEmpty { _ = run("/bin/kill", pids) }
+            debugLog("cleanupStrayMounts: removed \(path)")
         }
     }
 
@@ -417,8 +474,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        // 菜单栏图标子菜单
-        let iconParent = NSMenuItem(title: "菜单栏图标", action: nil, keyEquivalent: "")
+        // Dock 常驻开关：开启后 Dock 图标下方会出现系统运行小圆点
+        dockItem = NSMenuItem(title: "在 Dock 显示图标（带运行小圆点）", action: #selector(actionToggleDock), keyEquivalent: "")
+        dockItem.target = self
+        // 显示图标子菜单：菜单栏文字/硬盘图标 + Dock 图标（带运行小圆点）
+        let iconParent = NSMenuItem(title: "显示图标", action: nil, keyEquivalent: "")
         let iconSub = NSMenu()
         showTitleItem = NSMenuItem(title: "显示 “FTP” 文字", action: #selector(actionToggleTitle), keyEquivalent: "")
         showTitleItem.target = self
@@ -426,18 +486,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showDiskItem = NSMenuItem(title: "显示硬盘图标", action: #selector(actionToggleDisk), keyEquivalent: "")
         showDiskItem.target = self
         iconSub.addItem(showDiskItem)
+        iconSub.addItem(NSMenuItem.separator())
+        iconSub.addItem(dockItem)
         iconParent.submenu = iconSub
         menu.addItem(iconParent)
 
         menu.addItem(NSMenuItem.separator())
 
-        let quit = NSMenuItem(title: "退出（保持挂载）", action: #selector(actionQuit), keyEquivalent: "q")
+        // “关于”：标题直接带版本号，点开看完整信息
+        let appVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        aboutItem = NSMenuItem(title: "关于 FTP挂载 \(appVer)", action: #selector(actionAbout), keyEquivalent: "")
+        aboutItem.target = self
+        menu.addItem(aboutItem)
+
+        let quit = NSMenuItem(title: "退出", action: #selector(actionQuit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
 
         statusItem.menu = menu
         refreshMenu()
         ensureStatusItemVisible()
+        setupMainMenu()
 
         if ProcessInfo.processInfo.environment["FTPMOUNT_DEBUG"] == "2" {
             if let w = statusItem.button?.window {
@@ -472,13 +541,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard mountToggleItem != nil else { return }
         showTitleItem?.state = (cfg?.showTitle ?? titleFallback) ? .on : .off
         showDiskItem?.state = (cfg?.showDiskIcon ?? diskFallback) ? .on : .off
+        dockItem?.state = (cfg?.showDockIcon ?? dockFallback) ? .on : .off
         if let c = cfg {
             let mp = mountPoint(for: c)
             let mounted = isMounted(mp)
             statusLabelItem.title = mounted
                 ? "已挂载 \(c.user)@\(c.host):\(c.port)"
                 : "未挂载 \(c.user)@\(c.host):\(c.port)"
-            mountToggleItem.title = mounted ? "卸载" : "立即挂载"
+            // 已挂载时不再提供“卸载”项：卸载统一由“退出”（先卸载再退出）承担
+            mountToggleItem.title = "立即挂载"
+            mountToggleItem.isHidden = mounted
+            mountToggleItem.isEnabled = !mounted
             openItem.isHidden = !mounted
             autoItem.state = c.autoLogin ? .on : .off
             setIcon(mounted: mounted)
@@ -489,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             statusLabelItem.title = "尚未配置"
             mountToggleItem.title = "立即挂载"
+            mountToggleItem.isHidden = false
             mountToggleItem.isEnabled = false
             openItem.isHidden = true
             autoItem.state = .off
@@ -527,7 +601,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func actionOpenSettings() { showLogin(prefill: cfg) }
 
-    // MARK: 菜单栏图标
+    // “关于”：显示当前版本、运行组件与挂载状态
+    @objc func actionAbout() {
+        let info = Bundle.main.infoDictionary
+        let ver = info?["CFBundleShortVersionString"] as? String ?? "未知"
+        let build = info?["CFBundleVersion"] as? String ?? "-"
+        var lines = ["版本 \(ver)（build \(build)）"]
+        lines.append("安装位置：\(Bundle.main.bundlePath)")
+        if let p = rclonePath() {
+            let (_, out) = run(p, ["version"])
+            let first = out.split(separator: "\n").first.map(String.init) ?? "未知"
+            lines.append("rclone：\(first)\(bundledRclone() != nil ? "（内置）" : "")")
+        } else {
+            lines.append("rclone：未检测到")
+        }
+        lines.append("macFUSE：\(hasMacFUSE() ? "已安装" : "未检测到")")
+        if let c = cfg {
+            let mp = mountPoint(for: c)
+            lines.append("连接：\(c.user)@\(c.host):\(c.port)")
+            lines.append("挂载状态：\(isMounted(mp) ? "已挂载" : "未挂载")")
+            lines.append("挂载点：\(mp)")
+        } else {
+            lines.append("连接：尚未配置")
+        }
+        lines.append("配置文件：~/.config/ftp_mount/config.json")
+        debugLog("about: ver=\(ver) build=\(build)")
+
+        let alert = NSAlert()
+        alert.messageText = "FTP挂载 \(ver)"
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    // MARK: 显示图标
 
     @objc func actionToggleTitle() {
         let cur = cfg?.showTitle ?? titleFallback
@@ -559,12 +668,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notify(next ? "菜单栏显示硬盘图标" : "菜单栏隐藏硬盘图标")
     }
 
-    @objc func actionQuit() { NSApp.terminate(nil) }
+    // MARK: Dock 图标（运行小圆点）
+
+    // 开启后 App 以 regular 策略常驻 Dock，系统会在图标下方画运行小圆点（与其它程序一致）
+    @objc func actionToggleDock() {
+        let next = !(cfg?.showDockIcon ?? dockFallback)
+        dockFallback = next
+        if var c = cfg { c.showDockIcon = next; cfg = c; saveConfig(c) }
+        applyDockPolicy()
+        refreshMenu()
+        notify(next ? "已在 Dock 显示图标，运行时下方会显示运行小圆点"
+                    : "已从 Dock 隐藏图标，仅菜单栏驻留（无运行小圆点）")
+    }
+
+    func applyDockPolicy() {
+        let show = cfg?.showDockIcon ?? dockFallback
+        NSApp.setActivationPolicy(show ? .regular : .accessory)
+        dockItem?.state = show ? .on : .off
+        debugLog("dock policy show=\(show) policy=\(NSApp.activationPolicy().rawValue)")
+    }
+
+    // Dock 模式下点图标激活时，顶部需要一套最小主菜单，避免出现空菜单
+    func setupMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        let appVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let about = NSMenuItem(title: "关于 FTP挂载 \(appVer)", action: #selector(actionAbout), keyEquivalent: "")
+        about.target = self
+        appMenu.addItem(about)
+        appMenu.addItem(NSMenuItem.separator())
+        let quit = NSMenuItem(title: "退出（先卸载再退出）", action: #selector(actionQuit), keyEquivalent: "q")
+        quit.target = self
+        appMenu.addItem(quit)
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+        NSApp.mainMenu = main
+    }
+
+    // “退出”= 卸载后退出：已挂载时先 umount，成功才退出；失败则留在菜单栏避免留下孤儿挂载
+    @objc func actionQuit() {
+        guard let c = cfg else { NSApp.terminate(nil); return }
+        let mp = mountPoint(for: c)
+        if !isMounted(mp) {
+            // 无挂载点但有残留 rclone（异常退出后）则一并收掉，避免占用 FTP 连接
+            let stale = rcloneMountPids(mp)
+            if !stale.isEmpty { _ = run("/bin/kill", stale) }
+            NSApp.terminate(nil)
+            return
+        }
+        // 不因 busy 阻塞退出，挂载/卸载进行中也允许退出
+        busy = true
+        DispatchQueue.global().async {
+            var code: Int32 = -1
+            var out = ""
+            for attempt in 0..<3 {
+                (code, out) = run("/sbin/umount", [mp])
+                if code == 0 { break }
+                Thread.sleep(forTimeInterval: 0.5 * Double(attempt + 1))
+            }
+            if code != 0 {
+                DispatchQueue.main.async {
+                    self.busy = false
+                    self.terminating = false
+                    self.refreshMenu()
+                    notify("卸载失败，未退出：\(out.trimmingCharacters(in: .whitespacesAndNewlines))\n请关闭正在使用挂载点的程序后重试")
+                }
+                return
+            }
+            // 挂载点已摘除，收掉仍附着其上的 rclone
+            let pids = rcloneMountPids(mp)
+            if !pids.isEmpty { _ = run("/bin/kill", pids) }
+            var wait = 0.0
+            while wait < 1.5 && !rcloneMountPids(mp).isEmpty {
+                Thread.sleep(forTimeInterval: 0.25)
+                wait += 0.25
+            }
+            clearLog(maxWait: 1.0)
+            DispatchQueue.main.async {
+                self.busy = false
+                NSApp.terminate(nil)
+            }
+        }
+    }
 
     // MARK: 挂载 / 卸载
 
     func doMount(_ c: FTPConfig, silent: Bool = false) {
         if busy { return }
+        let target = mountPoint(for: c)
+        // 唯一挂载点保证一：已挂载则不再启动第二个 rclone 进程
+        if isMounted(target) {
+            debugLog("doMount: skip, already mounted \(target)")
+            refreshMenu()
+            if !silent { notify("已挂载：\(target)", title: "FTP 挂载") }
+            return
+        }
+        // 唯一挂载点保证二：残留孤儿 rclone（进程在、挂载点没挂上）先清理再挂
+        let stale = rcloneMountPids(target)
+        if !stale.isEmpty {
+            debugLog("doMount: cleaning stale rclone \(stale.joined(separator: ","))")
+            _ = run("/bin/kill", stale)
+            var waited = 0.0
+            while waited < 3.0 && !rcloneMountPids(target).isEmpty {
+                Thread.sleep(forTimeInterval: 0.2)
+                waited += 0.2
+            }
+            let left = rcloneMountPids(target)
+            if !left.isEmpty { _ = run("/bin/kill", ["-9"] + left) }
+        }
         if rclonePath() == nil {
             if !silent {
                 notify("未检测到 rclone，请先安装：brew install rclone")
@@ -653,6 +865,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 登录窗口
 
+    /// 清空已保存的连接配置信息：卸载挂载、删除 config.json（含历史备份）、清空日志、取消自动登录
+    func clearSavedConfig() {
+        debugLog("clearSavedConfig called")
+        let confirm = NSAlert()
+        confirm.messageText = "清空配置信息？"
+        confirm.informativeText = "将卸载当前挂载，删除 ~/.config/ftp_mount/config.json（含历史备份），清空 rclone 日志，并取消开机自动挂载。此操作不可撤销。"
+        confirm.alertStyle = .warning
+        confirm.addButton(withTitle: "清空")
+        confirm.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        guard confirm.runModal() == .alertFirstButtonReturn else {
+            debugLog("clearSavedConfig cancelled")
+            return
+        }
+
+        if let c = cfg, isMounted(mountPoint(for: c)) {
+            debugLog("clearSavedConfig -> unmount \(c.host):\(c.port)")
+            doUnmount(c)
+        }
+
+        if let files = try? FileManager.default.contentsOfDirectory(at: configDir(), includingPropertiesForKeys: nil) {
+            for f in files where f.lastPathComponent.hasPrefix("config.json") {
+                try? FileManager.default.removeItem(at: f)
+                debugLog("clearSavedConfig removed \(f.path)")
+            }
+        }
+        try? FileManager.default.removeItem(at: configFile())
+        clearLog()
+        removeAgent()
+        cfg = nil
+        refreshMenu()
+        notify("配置信息已清空")
+
+        // 清空后给出一个空白设置窗口，方便直接填新服务器
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.showLogin(prefill: nil)
+        }
+    }
+
     func showLogin(prefill: FTPConfig?) {
         debugLog("showLogin called, loginShowing=\(loginShowing)")
         if loginShowing { return }
@@ -668,6 +919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.alertStyle = .informational
         alert.addButton(withTitle: "保存并挂载")
         alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "清空配置信息")
 
         let W: CGFloat = 400
         let accessory = NSView(frame: NSRect(x: 0, y: 0, width: W, height: 196))
@@ -747,6 +999,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let resp = alert.runModal()
         loginShowing = false
 
+        if resp == .alertThirdButtonReturn {
+            clearSavedConfig()
+            return
+        }
         if resp != .alertFirstButtonReturn { return }
 
         let host = hostField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -772,7 +1028,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                autoLogin: autoBox.state == .on,
                                remember: rememberBox.state == .on,
                                showTitle: cfg?.showTitle ?? titleFallback,
-                               showDiskIcon: cfg?.showDiskIcon ?? diskFallback)
+                               showDiskIcon: cfg?.showDiskIcon ?? diskFallback,
+                               showDockIcon: cfg?.showDockIcon ?? dockFallback)
 
         let oldCfg = cfg
         cfg = newCfg

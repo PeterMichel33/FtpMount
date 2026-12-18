@@ -11,8 +11,8 @@ Powered by [rclone](https://rclone.org/) and [macFUSE](https://macfuse.github.io
 ## English Quick Start
 
 **Two packages:**
-- **Bundle** (`FTPMount-2.5.0-macos-arm64-bundle.zip`): `rclone` is bundled inside the app, so you don't need Homebrew or a separate rclone install. Only **macFUSE** is still required (bundled as a dmg in the zip).
-- **Lite** (`FTPMount-2.5.0-macos-arm64.zip`): smaller, requires `rclone` + `macFUSE`.
+- **Bundle** (`FTPMount-2.5.8-macos-arm64-bundle.zip`): `rclone` is bundled inside the app, so you don't need Homebrew or a separate rclone install. Only **macFUSE** is still required (bundled as a dmg in the zip).
+- **Lite** (`FTPMount-2.5.8-macos-arm64.zip`): smaller, requires `rclone` + `macFUSE`.
 
 **Requirements:** macOS 13+, `macFUSE` (`brew install --cask macfuse`; allow the system extension in System Settings and reboot). The bundle also ships `macFUSE-5.5.0.dmg`.
 
@@ -92,6 +92,7 @@ xattr -dr com.apple.quarantine "/Applications/FTP挂载.app"
 3. 勾选「记住当前选项」保存配置到 `~/.config/ftp_mount/config.json`（权限 600）；
 4. 勾选「自动登录」会写入 `~/Library/LaunchAgents/com.marvis.ftpmount.plist`，登录 Mac 后自动挂载；
 5. 点「保存并挂载」，挂载成功后会自动打开挂载点窗口。
+6. 「修改 FTP 连接设置」窗口里的「清空配置信息」按钮：二次确认后卸载当前挂载、删除 `config.json`（含同目录历史备份）、清空 rclone 日志、移除自动登录 LaunchAgent，随后弹出空白设置窗口方便重新填写。
 
 挂载点固定为 `~/mnt/ftp_<地址>_<端口>`，例如 `~/mnt/ftp_10_0_0_10_21`。
 
@@ -102,7 +103,8 @@ xattr -dr com.apple.quarantine "/Applications/FTP挂载.app"
 - 显示当前挂载状态、挂载点路径；
 - 挂载 / 卸载；
 - 修改连接设置；
-- 菜单栏显示样式（文字 `FTP` / 硬盘图标，至少保留一个）；
+- Dock 图标点击：已挂载时直接打开挂载点；未挂载时自动挂载（不要求勾选「自动登录」），挂载失败会自动弹出设置窗口；无配置时弹出连接设置。
+- 显示图标（子菜单）：菜单栏显示样式（文字 `FTP` / 硬盘图标，至少保留一个）、在 Dock 显示图标（带运行小圆点）；
 - 卸载后自动清空日志。
 
 日志文件：`~/.cache/rclone_ftp_mount.log`
@@ -111,7 +113,7 @@ xattr -dr com.apple.quarantine "/Applications/FTP挂载.app"
 
 ## 卸载
 
-1. 菜单栏图标 → 卸载当前挂载；
+1. 顶部菜单 → 卸载当前挂载；
 2. 若之前勾选过「自动登录」，先在设置窗口取消，或手动删除 `~/Library/LaunchAgents/com.marvis.ftpmount.plist`；
 3. 把 `/Applications/FTP挂载.app` 移到废纸篓；
 4. 可选清理：
@@ -154,7 +156,7 @@ macFUSE 装完要重启，且需在「系统设置 > 隐私与安全性」允许
 
 **菜单栏看不到图标**
 
-app 是菜单栏程序（LSUIElement），没有 Dock 图标。若菜单栏项满了被挤掉，退出其他菜单栏程序后再试，或重新打开 app。
+app 默认是菜单栏程序（LSUIElement），Dock 图标可在「显示图标 → 在 Dock 显示图标（带运行小圆点）」中开启。若菜单栏项满了被挤掉，退出其他菜单栏程序后再试，或重新打开 app。
 
 **卸载后目录还在**
 
@@ -187,6 +189,10 @@ chmod +x build.sh
 ---
 
 ## 版本历史 / Changelog
+
+### v2.5.8
+- 新增：「修改 FTP 连接设置」窗口增加「清空配置信息」按钮（二次确认），一次清掉挂载、配置文件及其历史备份、日志与自动登录项。
+- 改进：点击 Dock / 访达 / 启动台图标时，未挂载即自动挂载（不再要求勾选「自动登录」），已挂载则直接打开挂载点；自动挂载失败会自动带出设置窗口便于修正账号密码。
 
 ### v2.5.0
 - 新增整合安装包：`rclone` 直接内置在 app 内（`Contents/Resources/bin/rclone`，v1.76.0），使用者无需 Homebrew、无需单独安装 rclone；整合包同时附带 `macFUSE-5.5.0.dmg`。

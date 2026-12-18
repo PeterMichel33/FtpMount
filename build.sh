@@ -5,8 +5,8 @@ set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="${1:-$ROOT}"
 APP="$BUILD_DIR/FTP挂载.app"
-# 版本可用环境变量覆盖：FTPMOUNT_VERSION=2.5.0
-VERSION="${FTPMOUNT_VERSION:-2.5.0}"
+# 版本可用环境变量覆盖：FTPMOUNT_VERSION=2.5.8
+VERSION="${FTPMOUNT_VERSION:-2.5.8}"
 BUILD_NUM="${FTPMOUNT_BUILD:-$(printf '%s' "$VERSION" | tr -d '.')}"
 # BUNDLE_RCLONE=1 生成整合包（把 rclone 内置到 Resources/bin）
 BUNDLE_RCLONE="${BUNDLE_RCLONE:-0}"

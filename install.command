@@ -104,7 +104,7 @@ if [[ -d "$TARGET" ]]; then
   say "  发现已安装的旧版本，先移到废纸篓备份"
   mkdir -p "$HOME/.Trash"
   mv "$TARGET" "$HOME/.Trash/FTP挂载.app.bak-$STAMP" || {
-    say "  备份失败。请先退出正在运行的 FTP挂载（菜单栏图标 → 退出）后重试。"
+    say "  备份失败。请先退出正在运行的 FTP挂载（顶部菜单 → 退出）后重试。"
     read "REPLY?按回车键退出..."
     exit 1
   }
